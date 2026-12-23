@@ -17,7 +17,7 @@ internal sealed class MacroPlayer
         _holdMs = Math.Max(0, holdMs);
     }
 
-    public async Task PlayAsync(CancellationToken ct)
+    public async Task PlayAsync(IntPtr window, CancellationToken ct)
     {
         if (_macro.Count == 0) return;
 
@@ -47,7 +47,7 @@ internal sealed class MacroPlayer
             }
 
             ct.ThrowIfCancellationRequested();
-            KeyInjection.Tap(ev.Combo, _holdMs);
+            KeyInjection.Tap(window, ev.Combo, _holdMs);
         }
     }
 }

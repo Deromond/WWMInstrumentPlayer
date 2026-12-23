@@ -1,30 +1,19 @@
-WWM Instrument Player (.NET WinForms)
+# WWM Instrument Player • Windows x64
 
-What it does
-- Loads MIDI files
-- Converts notes into in-game keystrokes for Where Winds Meet instruments
-- Auto-transposes into 3-octave playable range (48–83)
-- Rolls chords (20ms window, 5ms step) so monophonic instruments can play them
-- Auto-focuses the game window titled "Where Winds Meet" when you press Play
-- Global F11 panic stop
+У правилах Where Winds Meet макроси згадано серед порушень. Можливе блокування акаунта.
+https://www.wherewindsmeetgame.com/news/official/BanReport.html
 
-How to run
-1) Open the solution in Visual Studio 2022+
-2) Restore NuGet packages (Melanchall.DryWetMIDI)
-3) Build + Run
-4) Add MIDI files, select one, press Play
-5) If keystrokes don't register in-game, run Visual Studio / the app as Administrator.
-   You can also change app.manifest requestedExecutionLevel to "requireAdministrator".
+Завантаж [WWMInstrumentPlayer.exe](https://github.com/Deromond/WWMInstrumentPlayer/releases/latest/download/WWMInstrumentPlayer.exe) і запусти. .NET уже всередині. Під час запуску компоненти розпаковуються у тимчасовий каталог Windows.
+Add MIDI → вибери .mid або .midi → Preview MIDI. Перегляд показує перші 500 нот без надсилання клавіш і без звуку.
+[Scale.mid](Scale.mid) має показати A S D F G H J Q. Найкраще підходить одна мелодійна доріжка.
+Програма пропускає канал 10 (ударні GM), переносить ноти октавами до 48–83 і розкладає акорди на послідовні натискання.
+Hold (ms) визначає тривалість натискання незалежно від довжини ноти в MIDI.
 
-Notes
-- Input is sent via Win32 SendInput. This works best when the game window is focused.
-- "Background play" without focusing is intentionally not implemented because many games ignore message-based input.
+Play надсилає клавіші у вікно з точною назвою Where Winds Meet. Спочатку відкрий інструмент з розкладкою на 36 нот (Shift/Ctrl).
+Програма не визначає, чи відкрито інструмент. Play From Selected запускає решту списку.
+Зупинка Ctrl+Alt+F11. Якщо комбінація недоступна, перемкни вікно перед наступною нотою.
+Збірка з коду — dotnet build WWMInstrumentPlayer.sln (Windows, .NET 10 SDK).
 
+Автономна збірка
 
-Debug / Notepad test mode
-- Enable 'Debug to Notepad' then press Play.
-- You have N seconds to click into Notepad; the app will type visible macro events like [t=0.123 p=72 key=shift+q].
-
-Game mode tips
-- This build uses SCANCODE SendInput and runs as Administrator by default (app.manifest).
-- If the game still ignores input, increase 'Hold (ms)' (e.g., 10–20ms) and ensure the instrument UI is focused in-game.
+`dotnet publish WWMInstrumentPlayer.WinForms -c Release -r win-x64 -o publish`

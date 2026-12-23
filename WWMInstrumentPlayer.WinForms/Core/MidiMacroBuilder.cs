@@ -23,7 +23,7 @@ public static class MidiMacroBuilder
         var tempoMap = midi.GetTempoMap();
 
         // Notes() returns notes with Time/Length in ticks. Convert to metric.
-        var notes = midi.GetNotes()
+        var notes = midi.GetNotes().Where(n => (int)n.Channel != 9)
                         .Select(n =>
                         {
                             var metric = TimeConverter.ConvertTo<MetricTimeSpan>(n.Time, tempoMap);
@@ -34,17 +34,19 @@ public static class MidiMacroBuilder
 
         if (notes.Count == 0) return Array.Empty<MacroEvent>();
 
-        // --- Simple global transpose: highest pitch -> WindowMax
-        int pMax = notes.Max(n => n.Pitch);
-        int offset = WindowMax - pMax;
+        // Prefer the smallest whole-octave shift that fits the piece.
+        int low = notes.Min(n => n.Pitch), high = notes.Max(n => n.Pitch);
+        int offset = Enumerable.Range(-7, 15).Select(i => i * 12)
+            .OrderBy(i => Math.Max(0, WindowMin-low-i) + Math.Max(0, high+i-WindowMax))
+            .ThenBy(i => Math.Abs(i)).First();
 
         var macro = new List<MacroEvent>(notes.Count);
 
         foreach (var n in notes)
         {
             int newPitch = n.Pitch + offset;
-            if (newPitch < WindowMin || newPitch > WindowMax)
-                continue;
+            while (newPitch < WindowMin) newPitch += 12;
+            while (newPitch > WindowMax) newPitch -= 12;
 
             if (!PitchToKeyMap.TryGetCombo(newPitch, out var combo) || combo is null)
                 continue;
@@ -52,7 +54,7 @@ public static class MidiMacroBuilder
             macro.Add(new MacroEvent(n.TimeSeconds, combo, newPitch));
         }
 
-        macro.Sort((a, b) => a.TimeSeconds.CompareTo(b.TimeSeconds));
+        macro = macro.DistinctBy(e => (e.TimeSeconds, e.Pitch)).OrderBy(e => e.TimeSeconds).ToList();
 
         // Roll chords for monophonic instrument
         RollChordsInPlace(macro);
@@ -77,7 +79,9 @@ public static class MidiMacroBuilder
                 // Stagger by fixed step, preserving order
                 for (int k = i; k < j; k++)
                 {
-                    double t = start + (k - i) * ChordRollStepSeconds;
+                    double step = j == macro.Count ? ChordRollStepSeconds :
+                        Math.Min(ChordRollStepSeconds, (macro[j].TimeSeconds - start) / size);
+                    double t = start + (k - i) * step;
                     macro[k] = macro[k] with { TimeSeconds = t };
                 }
             }

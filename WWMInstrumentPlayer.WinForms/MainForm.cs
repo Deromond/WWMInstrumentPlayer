@@ -27,7 +27,7 @@ public sealed class MainForm : Form
     private ToolStripStatusLabel? _status;
 
     private CancellationTokenSource? _cts;
-    private Task? _playTask;
+
 
     private static string PlaylistFilePath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -53,7 +53,8 @@ public sealed class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        RegisterHotKey(Handle, HOTKEY_ID, MOD_CONTROL | MOD_ALT, VK_F11);
+        if (!RegisterHotKey(Handle, HOTKEY_ID, MOD_CONTROL | MOD_ALT, VK_F11))
+            _btnStop.Text = "Stop (hotkey unavailable)";
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
@@ -75,16 +76,11 @@ public sealed class MainForm : Form
 
     private void ApplyBackground()
     {
-        try
-        {
-            var img = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "background.png");
-            if (File.Exists(img))
-            {
-                BackgroundImage = Image.FromFile(img);
-                BackgroundImageLayout = ImageLayout.Stretch;
-            }
-        }
-        catch { }
+        using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("background.png");
+        if (stream is null) return;
+        using var image = Image.FromStream(stream);
+        BackgroundImage = new Bitmap(image);
+        BackgroundImageLayout = ImageLayout.Stretch;
     }
 
     private void BuildUi()
@@ -193,6 +189,25 @@ public sealed class MainForm : Form
         _numHoldMs.Top = 18;
         _numHoldMs.Width = 70;
 
+        bottom.Controls.Add(new Label { Text = "Hold (ms)", Left = 300, Top = 21, AutoSize = true, ForeColor = Color.White, BackColor = Color.Transparent });
+        var preview = new Button { Text = "Preview MIDI", Left = 425, Top = 14 };
+        StyleButton(preview);
+        preview.Click += (_, _) =>
+        {
+            if (_playlist.SelectedItem is not string path) { SetStatus("Select a MIDI file first."); return; }
+            try
+            {
+                var events = MidiMacroBuilder.Build(path);
+                using var dialog = new Form { Text = $"Preview | {events.Count} notes | First 500 shown", Width = 530, Height = 540 };
+                dialog.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+                    ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 12),
+                    Text = events.Count == 0 ? "No melodic notes." : string.Join(Environment.NewLine,
+                        events.Take(500).Select(e => $"{e.TimeSeconds,9:F3} s    MIDI {e.Pitch,2}    {e.Combo}")) });
+                dialog.ShowDialog(this);
+            }
+            catch (Exception ex) { SetStatus(ex.Message); }
+        };
+        bottom.Controls.Add(preview);
         bottom.Controls.Add(_btnFocusGame);
         bottom.Controls.Add(_numHoldMs);
 
@@ -235,9 +250,9 @@ public sealed class MainForm : Form
     private void UpdateButtons()
     {
         bool hasSel = _playlist.SelectedIndex >= 0;
-        _btnRemove.Enabled = hasSel;
-        _btnPlay.Enabled = hasSel;
-        _btnPlayFromHere.Enabled = hasSel;
+        _btnRemove.Enabled = hasSel && _cts == null;
+        _btnPlay.Enabled = hasSel && _cts == null;
+        _btnPlayFromHere.Enabled = hasSel && _cts == null;
         _btnStop.Enabled = _cts != null;
     }
 
@@ -296,40 +311,39 @@ public sealed class MainForm : Form
     {
         if (_cts != null) return;
 
-        FocusGame();
-        await Task.Delay(120);
-
-        _cts = new CancellationTokenSource();
+        var window = GameWindow.Find();
+        if (window == IntPtr.Zero) { SetStatus("Window 'Where Winds Meet' not found."); return; }
+        using var source = new CancellationTokenSource();
+        _cts = source;
         UpdateButtons();
-        SetStatus("Playing…");
-
-        var hold = (int)_numHoldMs.Value;
-        var ct = _cts.Token;
-
-        _playTask = Task.Run(async () =>
+        var ct = source.Token;
+        int hold = (int)_numHoldMs.Value;
+        try
         {
-            try
+            GameWindow.Focus(window);
+            await Task.Delay(250, ct);
+            GameWindow.Check(window);
+            foreach (var path in paths)
             {
-                foreach (var p in paths)
+                SetStatus($"Playing {Path.GetFileName(path)}");
+                await Task.Run(async () =>
                 {
-                    ct.ThrowIfCancellationRequested();
-                    var macro = MidiMacroBuilder.Build(p);
-                    var player = new MacroPlayer(macro, hold);
-                    await player.PlayAsync(ct);
-                }
+                    var macro = MidiMacroBuilder.Build(path);
+                    if (macro.Count == 0) throw new InvalidDataException("No melodic notes.");
+                    await new MacroPlayer(macro, hold).PlayAsync(window, ct);
+                }, ct);
             }
-            catch { }
-            finally
-            {
-                BeginInvoke(new Action(() =>
-                {
-                    _cts = null;
-                    _playTask = null;
-                    UpdateButtons();
-                    SetStatus("Ready.");
-                }));
-            }
-        });
+            SetStatus("Finished.");
+        }
+        catch (OperationCanceledException) { SetStatus("Stopped."); }
+        catch (Exception ex) { SetStatus(ex.Message); }
+        finally { _cts = null; UpdateButtons(); }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_cts != null) { e.Cancel = true; StopPlayback("Stopping. Close again when stopped."); }
+        base.OnFormClosing(e);
     }
 
     private void StopPlayback(string status)
